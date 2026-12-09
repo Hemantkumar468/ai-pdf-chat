@@ -3,10 +3,11 @@ import { Document } from "../models/Document.js";
 import { Chunk } from "../models/Chunk.js";
 import { extractTextFromPdf } from "../services/pdf.service.js";
 import { splitIntoChunks } from "../services/chunk.service.js";
+import { uploadPdfBuffer, deletePdf } from "../services/storage.service.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
-// Upload a PDF, extract its text, split into chunks, and store in MongoDB
+// Upload a PDF, extract its text, split into chunks, store PDF on Cloudinary, and save in MongoDB
 export const uploadDocument = asyncHandler(async (req, res) => {
   // Ensure a PDF file was provided in the request
   if (!req.file) {
@@ -19,37 +20,52 @@ export const uploadDocument = asyncHandler(async (req, res) => {
     throw new AppError("Document limit reached, delete an old one", 400);
   }
 
-  // Extract readable text and page count from the uploaded PDF buffer
+  // Extract readable text and page count from the uploaded PDF buffer first
   const { text, pageCount } = await extractTextFromPdf(req.file.buffer);
 
   // Split the extracted text into overlapping chunks for RAG
   const textChunks = splitIntoChunks(text);
 
-  // Create the parent Document record first
-  const document = await Document.create({
-    user: req.user._id,
-    title: req.body?.title || req.file.originalname.replace(/\.pdf$/i, ""),
-    originalName: req.file.originalname,
-    pageCount,
-    chunkCount: 0,
-  });
+  // Upload the original PDF buffer to Cloudinary only after text extraction succeeds
+  const { url: fileUrl, publicId: filePublicId } = await uploadPdfBuffer(
+    req.file.buffer,
+    req.user._id
+  );
 
-  // Map each text chunk into a Chunk document linked to the Document and User
-  const chunkDocs = textChunks.map((chunkText, index) => ({
-    document: document._id,
-    user: req.user._id,
-    text: chunkText,
-    index,
-  }));
+  let document;
+  try {
+    // Create the parent Document record with Cloudinary file metadata
+    document = await Document.create({
+      user: req.user._id,
+      title: req.body?.title || req.file.originalname.replace(/\.pdf$/i, ""),
+      originalName: req.file.originalname,
+      pageCount,
+      chunkCount: 0,
+      fileUrl,
+      filePublicId,
+    });
 
-  // Bulk-insert all chunks into MongoDB
-  if (chunkDocs.length > 0) {
-    await Chunk.insertMany(chunkDocs);
+    // Map each text chunk into a Chunk document linked to the Document and User
+    const chunkDocs = textChunks.map((chunkText, index) => ({
+      document: document._id,
+      user: req.user._id,
+      text: chunkText,
+      index,
+    }));
+
+    // Bulk-insert all chunks into MongoDB
+    if (chunkDocs.length > 0) {
+      await Chunk.insertMany(chunkDocs);
+    }
+
+    // Update the document's chunkCount with the actual number of saved chunks
+    document.chunkCount = chunkDocs.length;
+    await document.save();
+  } catch (error) {
+    // Clean up the uploaded Cloudinary PDF if saving to MongoDB fails
+    await deletePdf(filePublicId);
+    throw error;
   }
-
-  // Update the document's chunkCount with the actual number of saved chunks
-  document.chunkCount = chunkDocs.length;
-  await document.save();
 
   res.status(201).json({
     success: true,
@@ -69,7 +85,7 @@ export const getDocuments = asyncHandler(async (req, res) => {
   });
 });
 
-// Delete a document owned by the user along with all of its chunks
+// Delete a document owned by the user along with its chunks and Cloudinary PDF
 export const deleteDocument = asyncHandler(async (req, res) => {
   // Find the document ensuring it belongs to the requesting user
   const document = await Document.findOne({
@@ -79,6 +95,11 @@ export const deleteDocument = asyncHandler(async (req, res) => {
 
   if (!document) {
     throw new AppError("Document not found", 404);
+  }
+
+  // Delete the original PDF from Cloudinary if a public ID is stored
+  if (document.filePublicId) {
+    await deletePdf(document.filePublicId);
   }
 
   // Delete all associated chunks before deleting the document record

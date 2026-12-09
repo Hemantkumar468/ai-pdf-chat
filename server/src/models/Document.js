@@ -29,6 +29,14 @@ const documentSchema = new mongoose.Schema(
     chunkCount: {
       type: Number,
     },
+    // Public HTTPS URL of the original PDF stored on Cloudinary
+    fileUrl: {
+      type: String,
+    },
+    // Cloudinary public ID used to delete the stored PDF
+    filePublicId: {
+      type: String,
+    },
   },
   {
     // Automatically manage createdAt and updatedAt timestamps

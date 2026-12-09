@@ -65,7 +65,7 @@ export default function DocumentList({ documents, onDelete, hasFilter = false })
               </span>
             </div>
 
-            {/* Card actions: open AI chat or delete document */}
+            {/* Card actions: open AI chat, view original PDF, or delete document */}
             <div className="document-actions">
               <button
                 type="button"
@@ -74,6 +74,16 @@ export default function DocumentList({ documents, onDelete, hasFilter = false })
               >
                 Open Chat
               </button>
+              {doc.fileUrl && (
+                <a
+                  href={doc.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-secondary"
+                >
+                  View PDF
+                </a>
+              )}
               <button
                 type="button"
                 className="btn-danger"

@@ -8,6 +8,9 @@ const REQUIRED_ENV_VARS = [
   "CLIENT_URL",
   "GEMINI_API_KEY",
   "AI_MODEL",
+  "CLOUDINARY_CLOUD_NAME",
+  "CLOUDINARY_API_KEY",
+  "CLOUDINARY_API_SECRET",
 ];
 
 // Validate that all required environment variables are set before booting
